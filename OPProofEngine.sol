@@ -2,28 +2,38 @@
 pragma solidity ^0.8.20;
 
 /**
- * @title OPSuperchainProofEngine
- * @dev Smart Contract for indexing builder contributions and calculating gas optimization routes across OP Stack chain infrastructure.
+ * @title OPInteropGasEngine
+ * @dev High-impact Superchain Interoperability & Dynamic Gas Routing Engine.
+ * Integrates OP Stack cross-L2 messaging metrics with builder impact verification.
  */
-contract OPSuperchainProofEngine {
-    address public owner;
+contract OPInteropGasEngine {
+    address public immutable owner;
 
-    struct BuilderImpact {
-        address builderAddress;
-        string githubHandle;
-        uint256 contractsDeployed;
-        uint256 totalGasSavedWei;
-        uint256 lastUpdated;
+    struct ChainRouteMetrics {
+        uint256 l1BaseFee;
+        uint256 l2ExecutionFee;
+        uint256 crossChainLatencyMs;
+        bool isTargetActive;
     }
 
-    mapping(address => BuilderImpact) public builderRecords;
-    mapping(string => address) public chainIdToSequencer;
+    struct VerifiedBuilder {
+        address builderAddress;
+        string githubHandle;
+        uint256 totalAttestations;
+        uint256 verifiedGasSavedWei;
+        uint256 timestamp;
+    }
 
-    event BuilderAttested(address indexed builder, string githubHandle, uint256 contractsDeployed);
-    event GasRouteUpdated(string chainId, address sequencer);
+    // Chain ID => Route Metrics
+    mapping(uint256 => ChainRouteMetrics) public chainRoutes;
+    // Builder Address => Verified Data
+    mapping(address => VerifiedBuilder) public builderRegistry;
+
+    event GasRouteUpdated(uint256 indexed chainId, uint256 l2ExecutionFee, uint256 latency);
+    event ImpactAttested(address indexed builder, string githubHandle, uint256 gasSaved);
 
     modifier onlyOwner() {
-        require(msg.sender == owner, "OPProofEngine: Caller is not the owner");
+        require(msg.sender == owner, "OPInteropGasEngine: Unauthorized caller");
         _;
     }
 
@@ -32,37 +42,60 @@ contract OPSuperchainProofEngine {
     }
 
     /**
-     * @notice Register or update a builder's Proof of Contribution on Optimism
+     * @notice Registers dynamic execution costs across OP Stack Superchain members
      */
-    function attestBuilderContribution(
-        address _builder,
-        string memory _githubHandle,
-        uint256 _contractsDeployed,
-        uint256 _gasSavedWei
+    function updateChainMetrics(
+        uint256 _chainId,
+        uint256 _l1BaseFee,
+        uint256 _l2ExecutionFee,
+        uint256 _latencyMs
     ) external onlyOwner {
-        builderRecords[_builder] = BuilderImpact({
-            builderAddress: _builder,
-            githubHandle: _githubHandle,
-            contractsDeployed: _contractsDeployed,
-            totalGasSavedWei: _gasSavedWei,
-            lastUpdated: block.timestamp
+        chainRoutes[_chainId] = ChainRouteMetrics({
+            l1BaseFee: _l1BaseFee,
+            l2ExecutionFee: _l2ExecutionFee,
+            crossChainLatencyMs: _latencyMs,
+            isTargetActive: true
         });
 
-        emit BuilderAttested(_builder, _githubHandle, _contractsDeployed);
+        emit GasRouteUpdated(_chainId, _l2ExecutionFee, _latencyMs);
     }
 
     /**
-     * @notice Register OP Stack Chain Sequencer routing details
+     * @notice Attests on-chain builder contribution metrics for RetroPGF evaluation
      */
-    function setChainSequencer(string memory _chainId, address _sequencer) external onlyOwner {
-        chainIdToSequencer[_chainId] = _sequencer;
-        emit GasRouteUpdated(_chainId, _sequencer);
+    function attestBuilderImpact(
+        address _builder,
+        string calldata _githubHandle,
+        uint256 _gasSavedWei
+    ) external onlyOwner {
+        VerifiedBuilder storage profile = builderRegistry[_builder];
+        profile.builderAddress = _builder;
+        profile.githubHandle = _githubHandle;
+        profile.totalAttestations += 1;
+        profile.verifiedGasSavedWei += _gasSavedWei;
+        profile.timestamp = block.timestamp;
+
+        emit ImpactAttested(_builder, _githubHandle, _gasSavedWei);
     }
 
     /**
-     * @notice Fetch impact metrics for RetroPGF Badgeholder verification
+     * @notice Computes optimal route between two OP Stack L2 chains
      */
-    function getBuilderImpact(address _builder) external view returns (BuilderImpact memory) {
-        return builderRecords[_builder];
+    function getOptimalRoute(uint256 _sourceChainId, uint256 _targetChainId)
+        external
+        view
+        returns (uint256 recommendedChainId, uint256 estimatedTotalCost)
+    {
+        ChainRouteMetrics memory source = chainRoutes[_sourceChainId];
+        ChainRouteMetrics memory target = chainRoutes[_targetChainId];
+
+        uint256 sourceCost = source.l1BaseFee + source.l2ExecutionFee;
+        uint256 targetCost = target.l1BaseFee + target.l2ExecutionFee;
+
+        if (sourceCost <= targetCost && source.isTargetActive) {
+            return (_sourceChainId, sourceCost);
+        } else {
+            return (_targetChainId, targetCost);
+        }
     }
 }
